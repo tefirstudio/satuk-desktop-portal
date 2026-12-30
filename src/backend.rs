@@ -16,6 +16,7 @@ use zbus::{
 
 use crate::capture::{self, CaptureError, XSession};
 use crate::consent::{Event, Kind, RegisterError, Registry, State, StateChange, Target};
+use crate::indicator::{self, StatusIndicator};
 use crate::locale::{self, Catalog, Language};
 use crate::policy::{Clock, FlagLock, LockSource, Outcome, PolicyRecord, PolicySink};
 use crate::routing;
@@ -270,6 +271,7 @@ pub struct PortalCore {
     flag: Option<Arc<FlagLock>>,
     files: Mutex<Vec<PathBuf>>,
     x: Mutex<Option<XSession>>,
+    indicator: Mutex<Arc<dyn StatusIndicator>>,
     clock: Clock,
     duplicate_counter: AtomicU64,
 }
@@ -288,6 +290,7 @@ impl PortalCore {
             flag: config.flag,
             files: Mutex::new(Vec::new()),
             x: Mutex::new(None),
+            indicator: Mutex::new(Arc::new(indicator::NoopIndicator)),
             clock: Clock::new(),
             duplicate_counter: AtomicU64::new(0),
         }
@@ -299,6 +302,14 @@ impl PortalCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = Some(session);
+    }
+
+    pub fn attach_indicator(&self, sink: Arc<dyn StatusIndicator>) {
+        let mut guard = self
+            .indicator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = sink;
     }
 
     pub fn is_locked(&self) -> bool {
@@ -442,6 +453,14 @@ impl PortalCore {
         if started.is_none() {
             return self.outcome_for_state(id);
         }
+        let indicator = self
+            .indicator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if indicator::Model::visible_for(State::Capturing) {
+            indicator.show();
+        }
         let captured = {
             let guard = self
                 .x
@@ -452,6 +471,7 @@ impl PortalCore {
                 None => Err(CaptureError::NoDisplay),
             }
         };
+        indicator.hide();
         let png = match captured {
             Ok(frame) => frame.png,
             Err(error) => return self.fail_capture(id, error),

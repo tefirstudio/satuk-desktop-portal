@@ -1,16 +1,28 @@
 [usage]
 description = "X11 üzerinde açık onaylı ekran görüntüsü sunan Satuk masaüstü portal arka ucu."
-usage = "Kullanım: satuk-portal [--consent allow|deny|ask] [--display EKRAN] [--runtime-dir YOL] [--test-control] [--help]"
+usage = "Kullanım: satuk-portal [--consent allow|deny|ask] [--dialog-timeout-secs SANİYE] [--display EKRAN] [--runtime-dir YOL] [--test-control] [--help]"
 bad-option = "Bilinmeyen seçenek veya değer: {value}"
 
 [reason]
 locked = "Oturum kilitli olduğu için ekran görüntüsü alınmadı ve istek reddedildi."
+denied = "Ekran görüntüsü isteği reddedildi."
 duplicate = "Bu uygulamanın zaten bekleyen bir ekran görüntüsü isteği var. İstek bu nedenle reddedildi."
-dialog-unavailable = "Onay penceresi henüz uygulanmadığı için istek sessizce onaylanmak yerine engellendi."
+dialog-unavailable = "Onay penceresi gösterilemediği için istek sessizce onaylanmak yerine engellendi."
+dialog-timeout = "Onay penceresi zaman aşımına uğradığı için istek reddedildi."
 capture-failed = "Ekran görüntüsü alınırken bir hata oluştu."
+
+[dialog]
+title = "Ekran görüntüsü izni"
+body = "İstek {value} ekran görüntüsü almak istiyor."
+allow = "İzin ver"
+deny = "Reddet"
+countdown = "{value} sn içinde otomatik reddetme"
 
 [matrix]
 x11-screenshot = "Bu X11 oturumunda ekran görüntüsü almak destekleniyor."
 x11-screencast = "PipeWire bulunmadığı için X11 oturumlarında ekran paylaşımı desteklenmiyor."
 wayland-screenshot = "Masaüstü yöneticisi bir görüntü alma protokolü sunana kadar Wayland oturumlarında ekran görüntüsü engellendi."
 wayland-screencast = "PipeWire bulunmadığı için Wayland oturumlarında ekran paylaşımı engellendi."
+
+[indicator]
+text = "Ekran görüntüsü alınıyor"

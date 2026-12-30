@@ -159,11 +159,10 @@ fn deny_answers_with_response_code_one_and_no_file() {
 }
 
 #[test]
-fn ask_blocks_with_a_localized_reason_and_no_file() {
+fn ask_without_a_display_blocks_with_a_localized_reason() {
     let bus = Bus::start();
-    let xvfb = Xvfb::start("640x480x24");
     let runtime = fresh_dir("ask");
-    let mut portal = PortalChild::start(&bus, xvfb.display, &runtime, "ask", &[]);
+    let mut portal = PortalChild::start(&bus, 910, &runtime, "ask", &[]);
     zbus::block_on(async {
         let connection = bus.connect().await;
         assert!(wait_for_name(&connection, SERVICE, TIMEOUT).await);
@@ -178,7 +177,8 @@ fn ask_blocks_with_a_localized_reason_and_no_file() {
         .await
         .expect("screenshot call timed out")
         .expect("screenshot call failed");
-        let (_, results) = reply;
+        let (path, results) = reply;
+        assert!(path.as_str().starts_with(REQUEST_PREFIX));
         assert!(!results.contains_key("uri"));
         let reason = variant_text(&results, "reason").expect("blocked reason in results");
         assert!(!reason.trim().is_empty());
@@ -197,6 +197,11 @@ fn ask_blocks_with_a_localized_reason_and_no_file() {
             "policy log is missing the blocked record: {entries:?}"
         );
     });
+    drop(bus);
+    assert!(
+        portal.wait_for_exit(Duration::from_secs(10)),
+        "backend did not exit when the bus went away"
+    );
     portal.kill();
     let _ = std::fs::remove_dir_all(&runtime);
 }

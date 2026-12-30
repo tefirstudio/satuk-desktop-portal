@@ -8,9 +8,17 @@ pub const EN_CATALOG: &str = include_str!("../locales/en.toml");
 pub const TR_CATALOG: &str = include_str!("../locales/tr.toml");
 
 pub const LOCKED: &str = "reason.locked";
+pub const DENIED: &str = "reason.denied";
 pub const DUPLICATE: &str = "reason.duplicate";
 pub const DIALOG_UNAVAILABLE: &str = "reason.dialog-unavailable";
+pub const DIALOG_TIMEOUT: &str = "reason.dialog-timeout";
 pub const CAPTURE_FAILED: &str = "reason.capture-failed";
+pub const DIALOG_TITLE: &str = "dialog.title";
+pub const DIALOG_BODY: &str = "dialog.body";
+pub const DIALOG_ALLOW: &str = "dialog.allow";
+pub const DIALOG_DENY: &str = "dialog.deny";
+pub const DIALOG_COUNTDOWN: &str = "dialog.countdown";
+pub const INDICATOR_TEXT: &str = "indicator.text";
 pub const USAGE: &str = "usage.usage";
 pub const DESCRIPTION: &str = "usage.description";
 pub const BAD_OPTION: &str = "usage.bad-option";
@@ -205,9 +213,17 @@ mod tests {
         for language in Language::ALL {
             for key in [
                 LOCKED,
+                DENIED,
                 DUPLICATE,
                 DIALOG_UNAVAILABLE,
+                DIALOG_TIMEOUT,
                 CAPTURE_FAILED,
+                DIALOG_TITLE,
+                DIALOG_BODY,
+                DIALOG_ALLOW,
+                DIALOG_DENY,
+                DIALOG_COUNTDOWN,
+                INDICATOR_TEXT,
                 USAGE,
                 DESCRIPTION,
                 BAD_OPTION,
@@ -265,6 +281,31 @@ mod tests {
             "no.such.key"
         );
         assert_eq!(catalog.text(Language::Turkish, "unused"), "tr-only");
+    }
+
+    #[test]
+    fn dialog_and_indicator_strings_match_the_catalog() {
+        let catalog = Catalog::embedded();
+        assert_eq!(
+            catalog.text(Language::English, DIALOG_TITLE),
+            "Screen capture permission"
+        );
+        assert_eq!(
+            catalog.text(Language::Turkish, DIALOG_TITLE),
+            "Ekran görüntüsü izni"
+        );
+        assert_eq!(catalog.text(Language::English, DIALOG_ALLOW), "Allow");
+        assert_eq!(catalog.text(Language::Turkish, DIALOG_ALLOW), "İzin ver");
+        assert_eq!(catalog.text(Language::English, DIALOG_DENY), "Deny");
+        assert_eq!(catalog.text(Language::Turkish, DIALOG_DENY), "Reddet");
+        assert_eq!(
+            catalog.text(Language::English, INDICATOR_TEXT),
+            "Screen being captured"
+        );
+        assert_eq!(
+            catalog.text(Language::Turkish, INDICATOR_TEXT),
+            "Ekran görüntüsü alınıyor"
+        );
     }
 
     #[test]

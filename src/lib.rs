@@ -3,6 +3,9 @@
 pub mod backend;
 pub mod capture;
 pub mod consent;
+pub mod dialog;
+pub mod glyphs;
+pub mod indicator;
 pub mod locale;
 pub mod matrix;
 pub mod policy;

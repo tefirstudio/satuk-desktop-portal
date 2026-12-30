@@ -5,13 +5,19 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use futures_lite::future::race;
-use satukportal::backend::{self, ConsentMode, CoreConfig, MissingDialog, PortalCore};
+use satukportal::backend::{self, ConsentGate, ConsentMode, CoreConfig, PortalCore};
 use satukportal::capture;
+use satukportal::dialog;
+use satukportal::indicator;
 use satukportal::locale::{self, Catalog};
 use satukportal::policy::{FilePolicyLog, FlagLock, LockSource, PolicySink, current_uid};
 
+const DEFAULT_DIALOG_TIMEOUT_SECS: u64 = 30;
+const MAX_DIALOG_TIMEOUT_SECS: u64 = 3600;
+
 struct Options {
     consent: ConsentMode,
+    dialog_timeout: u64,
     display: Option<String>,
     runtime_dir: Option<PathBuf>,
     test_control: bool,
@@ -21,6 +27,7 @@ struct Options {
 fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         consent: ConsentMode::Ask,
+        dialog_timeout: DEFAULT_DIALOG_TIMEOUT_SECS,
         display: None,
         runtime_dir: None,
         test_control: false,
@@ -37,6 +44,15 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 let mode = args.get(index).ok_or("--consent")?;
                 let consent = ConsentMode::parse(mode).ok_or(mode.as_str())?;
                 options.consent = consent;
+            }
+            "--dialog-timeout-secs" => {
+                index += 1;
+                let value = args.get(index).ok_or("--dialog-timeout-secs")?;
+                let secs: u64 = value.parse().map_err(|_| value.as_str())?;
+                if secs == 0 || secs > MAX_DIALOG_TIMEOUT_SECS {
+                    return Err(value.to_owned());
+                }
+                options.dialog_timeout = secs;
             }
             "--display" => {
                 index += 1;
@@ -93,23 +109,25 @@ fn main() -> ExitCode {
     };
     let flag = Arc::new(FlagLock::new(false));
     let lock: Arc<dyn LockSource> = flag.clone();
+    let gate: Arc<dyn ConsentGate> = Arc::new(dialog::Gate::new(
+        options.display.clone(),
+        options.dialog_timeout,
+        lang,
+    ));
     let core = Arc::new(PortalCore::new(CoreConfig {
         consent: options.consent,
         runtime_dir: dir,
         lang,
         policy,
-        gate: Arc::new(MissingDialog { lang }),
+        gate,
         lock,
         flag: Some(flag.clone()),
     }));
-    let session = match capture::connect_x(options.display.as_deref()) {
-        Ok(session) => session,
-        Err(error) => {
-            eprintln!("{}: {error}", catalog.text(lang, locale::CAPTURE_FAILED));
-            return ExitCode::from(1);
-        }
-    };
-    core.attach_x(session);
+    match capture::connect_x(options.display.as_deref()) {
+        Ok(session) => core.attach_x(session),
+        Err(error) => eprintln!("{}: {error}", catalog.text(lang, locale::CAPTURE_FAILED)),
+    }
+    core.attach_indicator(indicator::attach(options.display.clone(), lang));
 
     zbus::block_on(async {
         let connection = match backend::build_connection(core.clone(), options.test_control).await {
