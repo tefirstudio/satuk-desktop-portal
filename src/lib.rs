@@ -6,6 +6,7 @@ pub mod consent;
 pub mod dialog;
 pub mod glyphs;
 pub mod indicator;
+pub mod keys;
 pub mod locale;
 pub mod matrix;
 pub mod policy;

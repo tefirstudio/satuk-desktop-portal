@@ -17,6 +17,7 @@ use x11rb::rust_connection::RustConnection;
 use crate::backend::{ConsentGate, GateResult, RequestView};
 use crate::capture::{self, ByteOrder, Masks};
 use crate::glyphs::{self, Surface};
+use crate::keys;
 use crate::locale::{self, Catalog, Language};
 use crate::policy::Outcome;
 
@@ -33,16 +34,6 @@ const TEXT_SCALE: u32 = 2;
 const BODY_MAX_CHARS: usize = 32;
 
 const TICK_ATOM: &str = "SATUK_DIALOG_TICK";
-
-const KEY_TAB: Keysym = 0xff09;
-const KEY_RETURN: Keysym = 0xff0d;
-const KEY_KP_ENTER: Keysym = 0xff8d;
-const KEY_ESCAPE: Keysym = 0xff1b;
-const KEY_LEFT: Keysym = 0xff51;
-const KEY_UP: Keysym = 0xff52;
-const KEY_RIGHT: Keysym = 0xff53;
-const KEY_DOWN: Keysym = 0xff54;
-const KEY_SPACE: Keysym = 0x0020;
 
 const BACKGROUND: [u8; 3] = [0xf5, 0xf5, 0xf4];
 const TITLE_BACKGROUND: [u8; 3] = [0x37, 0x3b, 0x3e];
@@ -376,10 +367,10 @@ enum KeyAction {
 
 fn key_action(keysym: Keysym) -> Option<KeyAction> {
     match keysym {
-        KEY_TAB | KEY_RIGHT | KEY_DOWN => Some(KeyAction::Next),
-        KEY_LEFT | KEY_UP => Some(KeyAction::Prev),
-        KEY_RETURN | KEY_KP_ENTER | KEY_SPACE => Some(KeyAction::Activate),
-        KEY_ESCAPE => Some(KeyAction::Deny),
+        keys::TAB | keys::RIGHT | keys::DOWN => Some(KeyAction::Next),
+        keys::LEFT | keys::UP => Some(KeyAction::Prev),
+        keys::RETURN | keys::KP_ENTER | keys::SPACE => Some(KeyAction::Activate),
+        keys::ESCAPE => Some(KeyAction::Deny),
         _ => None,
     }
 }
@@ -403,26 +394,7 @@ fn intern(conn: &RustConnection, name: &str) -> Result<u32, DialogError> {
 }
 
 fn load_keysyms(conn: &RustConnection) -> Result<HashMap<u8, Keysym>, DialogError> {
-    let setup = conn.setup();
-    let first = setup.min_keycode;
-    let count = setup.max_keycode.saturating_sub(first).saturating_add(1);
-    let mut map = HashMap::new();
-    if count == 0 {
-        return Ok(map);
-    }
-    let cookie = conn.get_keyboard_mapping(first, count).map_err(x_error)?;
-    let reply = cookie.reply().map_err(x_error)?;
-    let per_code = reply.keysyms.len() / count as usize;
-    if per_code == 0 {
-        return Ok(map);
-    }
-    for index in 0..count as usize {
-        let keysym = reply.keysyms[index * per_code];
-        if keysym != 0 {
-            map.entry(first + index as u8).or_insert(keysym);
-        }
-    }
-    Ok(map)
+    keys::load(conn).map_err(DialogError::X)
 }
 
 fn prepare(
