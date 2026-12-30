@@ -5,6 +5,7 @@ bad-option = "Unknown option or value: {value}"
 
 [reason]
 locked = "The session is locked, so the screenshot request was refused."
+denied = "The screenshot request was denied."
 duplicate = "This application already has a pending screenshot request."
 dialog-unavailable = "The consent dialog could not be shown, so the request was blocked instead of silently granted."
 dialog-timeout = "The consent dialog timed out, so the request was denied."

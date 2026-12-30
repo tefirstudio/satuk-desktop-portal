@@ -8,6 +8,7 @@ pub const EN_CATALOG: &str = include_str!("../locales/en.toml");
 pub const TR_CATALOG: &str = include_str!("../locales/tr.toml");
 
 pub const LOCKED: &str = "reason.locked";
+pub const DENIED: &str = "reason.denied";
 pub const DUPLICATE: &str = "reason.duplicate";
 pub const DIALOG_UNAVAILABLE: &str = "reason.dialog-unavailable";
 pub const DIALOG_TIMEOUT: &str = "reason.dialog-timeout";
@@ -212,6 +213,7 @@ mod tests {
         for language in Language::ALL {
             for key in [
                 LOCKED,
+                DENIED,
                 DUPLICATE,
                 DIALOG_UNAVAILABLE,
                 DIALOG_TIMEOUT,

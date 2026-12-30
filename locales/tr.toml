@@ -5,6 +5,7 @@ bad-option = "Bilinmeyen seçenek veya değer: {value}"
 
 [reason]
 locked = "Oturum kilitli olduğu için ekran görüntüsü alınmadı ve istek reddedildi."
+denied = "Ekran görüntüsü isteği reddedildi."
 duplicate = "Bu uygulamanın zaten bekleyen bir ekran görüntüsü isteği var. İstek bu nedenle reddedildi."
 dialog-unavailable = "Onay penceresi gösterilemediği için istek sessizce onaylanmak yerine engellendi."
 dialog-timeout = "Onay penceresi zaman aşımına uğradığı için istek reddedildi."
