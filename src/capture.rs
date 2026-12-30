@@ -202,7 +202,7 @@ pub struct Captured {
     pub png: Vec<u8>,
 }
 
-fn visual_masks(screen_visuals: &[Visualtype], visual_id: u32) -> Option<Masks> {
+pub fn masks_for_visual(screen_visuals: &[Visualtype], visual_id: u32) -> Option<Masks> {
     for visual in screen_visuals {
         if visual.visual_id == visual_id {
             return Some(Masks {
@@ -250,7 +250,7 @@ pub fn capture_root(conn: &RustConnection, screen_number: usize) -> Result<Captu
         .map_err(x_error)?;
     let mut masks = None;
     for depth in &screen.allowed_depths {
-        if let Some(found) = visual_masks(&depth.visuals, reply.visual) {
+        if let Some(found) = masks_for_visual(&depth.visuals, reply.visual) {
             masks = Some(found);
         }
     }
