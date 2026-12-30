@@ -13,6 +13,7 @@ pub const DUPLICATE: &str = "reason.duplicate";
 pub const DIALOG_UNAVAILABLE: &str = "reason.dialog-unavailable";
 pub const DIALOG_TIMEOUT: &str = "reason.dialog-timeout";
 pub const CAPTURE_FAILED: &str = "reason.capture-failed";
+pub const STOPPED: &str = "reason.stopped";
 pub const DIALOG_TITLE: &str = "dialog.title";
 pub const DIALOG_BODY: &str = "dialog.body";
 pub const DIALOG_ALLOW: &str = "dialog.allow";
@@ -219,6 +220,7 @@ mod tests {
                 DIALOG_UNAVAILABLE,
                 DIALOG_TIMEOUT,
                 CAPTURE_FAILED,
+                STOPPED,
                 DIALOG_TITLE,
                 DIALOG_BODY,
                 DIALOG_ALLOW,
@@ -246,6 +248,7 @@ mod tests {
             DUPLICATE,
             DIALOG_UNAVAILABLE,
             CAPTURE_FAILED,
+            STOPPED,
             "matrix.x11-screenshot",
             "matrix.wayland-screencast",
         ] {
