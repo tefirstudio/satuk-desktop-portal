@@ -274,6 +274,18 @@ pub async fn bounded<F: Future>(future: F, limit: Duration) -> Option<F::Output>
 }
 
 pub async fn wait_for_name(connection: &Connection, name: &str, limit: Duration) -> bool {
+    let already = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &(name,),
+        )
+        .await;
+    if already.is_ok() {
+        return true;
+    }
     let rule = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .sender("org.freedesktop.DBus")
