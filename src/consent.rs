@@ -265,3 +265,237 @@ impl Registry {
         self.requests.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn registry_with(owner: &str) -> (Registry, u64) {
+        let mut registry = Registry::new();
+        let id = registry
+            .register(owner, Kind::Screenshot, Target::Output)
+            .expect("register");
+        (registry, id)
+    }
+
+    fn state_of(registry: &Registry, id: u64) -> State {
+        registry.get(id).expect("request").state
+    }
+
+    #[test]
+    fn allow_lifecycle_reaches_delivered() {
+        let mut registry = Registry::new();
+        let id = registry
+            .register(":1.2", Kind::Screenshot, Target::Output)
+            .expect("register");
+        assert_eq!(state_of(&registry, id), State::Requested);
+        registry.apply(id, Event::Grant).expect("grant");
+        assert_eq!(state_of(&registry, id), State::Granted);
+        registry.apply(id, Event::StartCapture).expect("capture");
+        assert_eq!(state_of(&registry, id), State::Capturing);
+        registry.apply(id, Event::Deliver).expect("deliver");
+        assert_eq!(state_of(&registry, id), State::Delivered);
+    }
+
+    #[test]
+    fn prompt_moves_to_prompting_then_grant() {
+        let (mut registry, id) = registry_with(":1.3");
+        registry.apply(id, Event::Prompt).expect("prompt");
+        assert_eq!(state_of(&registry, id), State::Prompting);
+        registry.apply(id, Event::Grant).expect("grant");
+        assert_eq!(state_of(&registry, id), State::Granted);
+    }
+
+    #[test]
+    fn prompt_is_invalid_after_grant() {
+        let (mut registry, id) = registry_with(":1.3");
+        registry.apply(id, Event::Grant).expect("grant");
+        assert!(registry.apply(id, Event::Prompt).is_err());
+    }
+
+    #[test]
+    fn explicit_deny_is_final() {
+        let (mut registry, id) = registry_with(":1.4");
+        registry.apply(id, Event::Prompt).expect("prompt");
+        registry.apply(id, Event::Deny).expect("deny");
+        assert_eq!(state_of(&registry, id), State::Denied);
+        assert!(registry.apply(id, Event::Deny).is_err());
+        assert!(registry.apply(id, Event::Grant).is_err());
+        assert!(registry.apply(id, Event::Deliver).is_err());
+    }
+
+    #[test]
+    fn deliver_requires_capturing() {
+        let (mut registry, id) = registry_with(":1.5");
+        assert!(registry.apply(id, Event::Deliver).is_err());
+        registry.apply(id, Event::Grant).expect("grant");
+        assert!(registry.apply(id, Event::Deliver).is_err());
+    }
+
+    #[test]
+    fn lock_denies_prompting_and_requested() {
+        for setup in [false, true] {
+            let (mut registry, id) = registry_with(":1.6");
+            if setup {
+                registry.apply(id, Event::Prompt).expect("prompt");
+            }
+            let changes = registry.apply_lock();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(
+                changes[0].from,
+                if setup {
+                    State::Prompting
+                } else {
+                    State::Requested
+                }
+            );
+            assert_eq!(changes[0].to, State::Denied);
+            assert_eq!(state_of(&registry, id), State::Denied);
+        }
+    }
+
+    #[test]
+    fn lock_revokes_granted_and_capturing() {
+        for setup in [false, true] {
+            let (mut registry, id) = registry_with(":1.7");
+            registry.apply(id, Event::Grant).expect("grant");
+            if setup {
+                registry.apply(id, Event::StartCapture).expect("capture");
+            }
+            let changes = registry.apply_lock();
+            assert_eq!(changes[0].to, State::Revoked);
+            assert_eq!(state_of(&registry, id), State::Revoked);
+        }
+    }
+
+    #[test]
+    fn unlock_restores_nothing() {
+        let (mut registry, id) = registry_with(":1.8");
+        registry.apply(id, Event::Grant).expect("grant");
+        registry.apply_lock();
+        registry.apply(id, Event::Unlock).expect("unlock");
+        assert_eq!(state_of(&registry, id), State::Revoked);
+        let (mut registry, id) = registry_with(":1.9");
+        registry.apply(id, Event::Prompt).expect("prompt");
+        registry.apply(id, Event::Unlock).expect("unlock");
+        assert_eq!(state_of(&registry, id), State::Prompting);
+    }
+
+    #[test]
+    fn lock_on_terminal_states_is_a_no_op() {
+        let (mut registry, id) = registry_with(":1.10");
+        registry.apply(id, Event::Deny).expect("deny");
+        registry.apply(id, Event::Lock).expect("lock");
+        assert_eq!(state_of(&registry, id), State::Denied);
+    }
+
+    #[test]
+    fn requester_gone_cancels_every_active_state() {
+        let expected = [
+            State::Requested,
+            State::Prompting,
+            State::Granted,
+            State::Capturing,
+        ];
+        for target_state in expected {
+            let mut registry = Registry::new();
+            let first = registry
+                .register(":1.11", Kind::Screenshot, Target::Output)
+                .expect("register");
+            match target_state {
+                State::Requested => {}
+                State::Prompting => {
+                    registry.apply(first, Event::Prompt).expect("prompt");
+                }
+                State::Granted => {
+                    registry.apply(first, Event::Grant).expect("grant");
+                }
+                State::Capturing => {
+                    registry.apply(first, Event::Grant).expect("grant");
+                    registry.apply(first, Event::StartCapture).expect("capture");
+                }
+                _ => {}
+            }
+            let changes = registry.apply_owner_gone(":1.11");
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].to, State::Cancelled);
+            assert_eq!(state_of(&registry, first), State::Cancelled);
+        }
+    }
+
+    #[test]
+    fn second_request_from_same_owner_is_rejected() {
+        let (mut registry, id) = registry_with(":1.12");
+        let error = registry
+            .register(":1.12", Kind::Screenshot, Target::Output)
+            .expect_err("duplicate");
+        assert_eq!(error, RegisterError::PendingDuplicate { pending_id: id });
+    }
+
+    #[test]
+    fn new_request_allowed_after_terminal_state() {
+        let (mut registry, id) = registry_with(":1.13");
+        registry.apply(id, Event::Deny).expect("deny");
+        let second = registry
+            .register(":1.13", Kind::Screenshot, Target::Output)
+            .expect("register after denial");
+        assert_ne!(id, second);
+    }
+
+    #[test]
+    fn duplicate_rule_ignores_other_owners() {
+        let (mut registry, _) = registry_with(":1.14");
+        let other = registry
+            .register(":1.15", Kind::Screenshot, Target::Output)
+            .expect("other owner");
+        assert_eq!(state_of(&registry, other), State::Requested);
+    }
+
+    #[test]
+    fn fail_only_from_granted_or_capturing() {
+        let (mut registry, id) = registry_with(":1.16");
+        assert!(registry.apply(id, Event::Fail).is_err());
+        registry.apply(id, Event::Grant).expect("grant");
+        registry.apply(id, Event::Fail).expect("fail");
+        assert_eq!(state_of(&registry, id), State::Denied);
+        let (mut registry, id) = registry_with(":1.17");
+        registry.apply(id, Event::Grant).expect("grant");
+        registry.apply(id, Event::StartCapture).expect("capture");
+        registry.apply(id, Event::Fail).expect("fail");
+        assert_eq!(state_of(&registry, id), State::Denied);
+    }
+
+    #[test]
+    fn unknown_request_errors() {
+        let mut registry = Registry::new();
+        assert!(registry.apply(99, Event::Deny).is_err());
+        assert_eq!(registry.len(), 0);
+        assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn terminal_states_are_recognized() {
+        assert!(State::Delivered.is_terminal());
+        assert!(State::Denied.is_terminal());
+        assert!(State::Cancelled.is_terminal());
+        assert!(State::Revoked.is_terminal());
+        assert!(!State::Requested.is_terminal());
+        assert!(!State::Prompting.is_terminal());
+        assert!(!State::Granted.is_terminal());
+        assert!(!State::Capturing.is_terminal());
+    }
+
+    #[test]
+    fn ids_are_monotonic() {
+        let mut registry = Registry::new();
+        let a = registry
+            .register(":1.18", Kind::Screenshot, Target::Window)
+            .expect("a");
+        let b = registry
+            .register(":1.19", Kind::Screenshot, Target::Output)
+            .expect("b");
+        assert!(b > a);
+        assert_eq!(registry.len(), 2);
+        assert_eq!(registry.get(a).expect("a").target, Target::Window);
+    }
+}

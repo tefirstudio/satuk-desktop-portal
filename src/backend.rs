@@ -475,7 +475,7 @@ impl PortalCore {
 
     fn duplicate_path(&self, pending_id: u64) -> String {
         let serial = self.duplicate_counter.fetch_add(1, Ordering::Relaxed);
-        routing::request_path(pending_id, Some(&format!("dup-{serial}")))
+        routing::request_path(pending_id, Some(&format!("dup{serial}")))
     }
 }
 

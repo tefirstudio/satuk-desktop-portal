@@ -203,3 +203,132 @@ pub fn current_uid() -> Option<u32> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn records_serialize_with_redacted_fields_only() {
+        let record = PolicyRecord {
+            ts_ms: 42,
+            id: 7,
+            kind: "screenshot",
+            duration_ms: 13,
+            outcome: Outcome::Delivered,
+        };
+        let text = serde_json::to_string(&record).expect("serialize");
+        let value: Value = serde_json::from_str(&text).expect("parse");
+        let object = value.as_object().expect("object");
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, vec!["duration_ms", "id", "kind", "outcome", "ts_ms"]);
+        assert_eq!(object["outcome"], "delivered");
+        assert_eq!(object["kind"], "screenshot");
+    }
+
+    #[test]
+    fn outcome_names_are_snake_case() {
+        let text = serde_json::to_string(&PolicyRecord {
+            ts_ms: 0,
+            id: 1,
+            kind: "screenshot",
+            duration_ms: 0,
+            outcome: Outcome::Blocked,
+        })
+        .expect("serialize");
+        assert!(text.contains("\"blocked\""));
+    }
+
+    #[test]
+    fn terminal_states_map_to_outcomes() {
+        assert_eq!(
+            Outcome::from_terminal_state(State::Delivered),
+            Some(Outcome::Delivered)
+        );
+        assert_eq!(
+            Outcome::from_terminal_state(State::Denied),
+            Some(Outcome::Denied)
+        );
+        assert_eq!(
+            Outcome::from_terminal_state(State::Cancelled),
+            Some(Outcome::Cancelled)
+        );
+        assert_eq!(
+            Outcome::from_terminal_state(State::Revoked),
+            Some(Outcome::Revoked)
+        );
+        assert_eq!(Outcome::from_terminal_state(State::Granted), None);
+        assert_eq!(Outcome::from_terminal_state(State::Capturing), None);
+    }
+
+    #[test]
+    fn flag_lock_reflects_the_flag() {
+        let lock = FlagLock::new(false);
+        assert!(!lock.locked());
+        lock.set(true);
+        assert!(lock.locked());
+        lock.set(false);
+        assert!(!lock.locked());
+        let boxed: Arc<dyn LockSource> = Arc::new(FlagLock::new(true));
+        assert!(boxed.locked());
+    }
+
+    #[test]
+    fn file_log_appends_json_lines() {
+        let dir = std::env::temp_dir().join(format!("satuk-portal-policy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = FilePolicyLog::open(&dir).expect("open");
+        log.record(PolicyRecord {
+            ts_ms: 0,
+            id: 3,
+            kind: "screenshot",
+            duration_ms: 9,
+            outcome: Outcome::Denied,
+        });
+        log.record(PolicyRecord {
+            ts_ms: 0,
+            id: 4,
+            kind: "screenshot",
+            duration_ms: 11,
+            outcome: Outcome::Revoked,
+        });
+        let content = std::fs::read_to_string(log.path()).expect("read");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let first: Value = serde_json::from_str(lines[0]).expect("parse");
+        assert_eq!(first["id"], 3);
+        assert_eq!(first["outcome"], "denied");
+        let second: Value = serde_json::from_str(lines[1]).expect("parse");
+        assert_eq!(second["outcome"], "revoked");
+        let mode = std::fs::metadata(log.path())
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_log_collects_lines() {
+        let log = MemoryPolicyLog::default();
+        log.record(PolicyRecord {
+            ts_ms: 0,
+            id: 5,
+            kind: "screenshot",
+            duration_ms: 1,
+            outcome: Outcome::Cancelled,
+        });
+        let lines = log.lines();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("cancelled"));
+    }
+
+    #[test]
+    fn current_uid_is_available() {
+        assert!(current_uid().is_some());
+    }
+}

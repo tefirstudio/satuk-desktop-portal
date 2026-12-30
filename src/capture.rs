@@ -371,3 +371,247 @@ pub fn file_uri(path: &Path) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::os::unix::fs::PermissionsExt;
+
+    const TRUECOLOR: Masks = Masks {
+        red: 0xff0000,
+        green: 0xff00,
+        blue: 0xff,
+    };
+
+    const RGB565: Masks = Masks {
+        red: 0xf800,
+        green: 0x07e0,
+        blue: 0x001f,
+    };
+
+    #[test]
+    fn row_stride_pads_to_the_scanline_unit() {
+        assert_eq!(row_stride(3, 4, 32), 12);
+        assert_eq!(row_stride(1, 4, 32), 4);
+        assert_eq!(row_stride(5, 2, 32), 12);
+        assert_eq!(row_stride(2, 1, 32), 4);
+        assert_eq!(row_stride(4, 4, 32), 16);
+        assert_eq!(row_stride(0, 4, 32), 0);
+    }
+
+    #[test]
+    fn expand_bits_replicates_short_values() {
+        assert_eq!(expand_bits(8, 0xab), 0xab);
+        assert_eq!(expand_bits(8, 0xff), 0xff);
+        assert_eq!(expand_bits(10, 1023), 255);
+        assert_eq!(expand_bits(5, 31), 255);
+        assert_eq!(expand_bits(5, 0), 0);
+        assert_eq!(expand_bits(5, 16), 132);
+        assert_eq!(expand_bits(6, 63), 255);
+        assert_eq!(expand_bits(6, 33), 134);
+        assert_eq!(expand_bits(3, 7), 255);
+        assert_eq!(expand_bits(0, 7), 0);
+    }
+
+    #[test]
+    fn pixel_to_rgb_splits_truecolor_channels() {
+        assert_eq!(pixel_to_rgb(0x00302010, &TRUECOLOR), [0x30, 0x20, 0x10]);
+        assert_eq!(pixel_to_rgb(0x00ff0000, &TRUECOLOR), [255, 0, 0]);
+        assert_eq!(pixel_to_rgb(0x000000ff, &TRUECOLOR), [0, 0, 255]);
+        assert_eq!(
+            pixel_to_rgb(
+                0x123456,
+                &Masks {
+                    red: 0,
+                    green: 0,
+                    blue: 0
+                }
+            ),
+            [0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn conversion_honors_little_endian_bpp32() {
+        let spec = FrameSpec {
+            width: 2,
+            height: 2,
+            bytes_per_pixel: 4,
+            byte_order: ByteOrder::Little,
+            scanline_pad_bits: 32,
+            masks: TRUECOLOR,
+        };
+        let mut data = Vec::new();
+        for pixel in [0x00ff0000u32, 0x0000ff00, 0x000000ff, 0x00102030] {
+            data.extend_from_slice(&pixel.to_le_bytes());
+        }
+        let rgb = convert_zimage(&data, &spec).expect("convert");
+        assert_eq!(rgb, vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 0x10, 0x20, 0x30]);
+    }
+
+    #[test]
+    fn conversion_honors_big_endian_bpp32() {
+        let spec = FrameSpec {
+            width: 2,
+            height: 1,
+            bytes_per_pixel: 4,
+            byte_order: ByteOrder::Big,
+            scanline_pad_bits: 32,
+            masks: TRUECOLOR,
+        };
+        let mut data = Vec::new();
+        for pixel in [0x00102030u32, 0x00ff0000] {
+            data.extend_from_slice(&pixel.to_be_bytes());
+        }
+        let rgb = convert_zimage(&data, &spec).expect("convert");
+        assert_eq!(rgb, vec![0x10, 0x20, 0x30, 255, 0, 0]);
+    }
+
+    #[test]
+    fn conversion_ignores_row_padding() {
+        let spec = FrameSpec {
+            width: 3,
+            height: 1,
+            bytes_per_pixel: 4,
+            byte_order: ByteOrder::Little,
+            scanline_pad_bits: 32,
+            masks: TRUECOLOR,
+        };
+        let mut data = Vec::new();
+        data.extend_from_slice(&[0x01, 0x02, 0x03, 0x00]);
+        data.extend_from_slice(&[0x04, 0x05, 0x06, 0x00]);
+        data.extend_from_slice(&[0x07, 0x08, 0x09, 0x00]);
+        data.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        let rgb = convert_zimage(&data, &spec).expect("convert");
+        assert_eq!(rgb.len(), 9);
+        assert_eq!(rgb[0..3], [3, 2, 1]);
+        assert_eq!(rgb[6..9], [9, 8, 7]);
+    }
+
+    #[test]
+    fn conversion_handles_bpp16_and_bpp8() {
+        let spec16 = FrameSpec {
+            width: 3,
+            height: 1,
+            bytes_per_pixel: 2,
+            byte_order: ByteOrder::Little,
+            scanline_pad_bits: 32,
+            masks: RGB565,
+        };
+        let mut data = Vec::new();
+        for pixel in [0xf800u16, 0x07e0, 0x001f] {
+            data.extend_from_slice(&pixel.to_le_bytes());
+        }
+        data.extend_from_slice(&[0xaa, 0xbb]);
+        let rgb = convert_zimage(&data, &spec16).expect("convert");
+        assert_eq!(rgb, vec![255, 0, 0, 0, 255, 0, 0, 0, 255]);
+
+        let spec8 = FrameSpec {
+            width: 1,
+            height: 1,
+            bytes_per_pixel: 1,
+            byte_order: ByteOrder::Little,
+            scanline_pad_bits: 32,
+            masks: Masks {
+                red: 0xe0,
+                green: 0x1c,
+                blue: 0x03,
+            },
+        };
+        let rgb = convert_zimage(&[0xe0, 0x00, 0x00, 0x00], &spec8).expect("convert");
+        assert_eq!(rgb, vec![255, 0, 0]);
+    }
+
+    #[test]
+    fn conversion_validates_the_layout() {
+        let spec = FrameSpec {
+            width: 1,
+            height: 1,
+            bytes_per_pixel: 3,
+            byte_order: ByteOrder::Little,
+            scanline_pad_bits: 32,
+            masks: TRUECOLOR,
+        };
+        assert!(matches!(
+            convert_zimage(&[0, 0, 0, 0], &spec),
+            Err(CaptureError::UnsupportedBitsPerPixel(3))
+        ));
+        let plain = FrameSpec {
+            bytes_per_pixel: 4,
+            ..spec
+        };
+        let empty = FrameSpec { width: 0, ..plain };
+        assert!(matches!(
+            convert_zimage(&[], &empty),
+            Err(CaptureError::EmptyFrame)
+        ));
+        let short = FrameSpec {
+            width: 8,
+            height: 2,
+            ..plain
+        };
+        assert!(matches!(
+            convert_zimage(&[0u8; 8], &short),
+            Err(CaptureError::ShortData { have: 8, need: 64 })
+        ));
+    }
+
+    #[test]
+    fn png_round_trip_preserves_rgb() {
+        let rgb = vec![255u8, 0, 0, 0, 255, 0, 0, 0, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let png = encode_png(&rgb, 3, 2).expect("encode");
+        let decoder = png::Decoder::new(Cursor::new(&png));
+        let mut reader = decoder.read_info().expect("info");
+        let mut out = vec![0u8; reader.output_buffer_size().expect("buffer size")];
+        let info = reader.next_frame(&mut out).expect("frame");
+        assert_eq!(info.width, 3);
+        assert_eq!(info.height, 2);
+        out.truncate(rgb.len());
+        assert_eq!(out, rgb);
+    }
+
+    #[test]
+    fn random_ids_differ_and_hex_encode() {
+        let a = random_id(8);
+        let b = random_id(8);
+        assert_eq!(a.len(), 16);
+        assert_eq!(b.len(), 16);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn file_uris_are_percent_encoded() {
+        assert_eq!(file_uri(Path::new("/tmp/a b.png")), "file:///tmp/a%20b.png");
+        assert_eq!(
+            file_uri(Path::new("/tmp/plain.png")),
+            "file:///tmp/plain.png"
+        );
+    }
+
+    #[test]
+    fn written_png_files_are_private() {
+        let dir = std::env::temp_dir().join(format!("satuk-portal-test-{}", random_id(8)));
+        let png = encode_png(&[10u8, 20, 30], 1, 1).expect("encode");
+        let path = write_png_file(&dir, &png).expect("write");
+        let metadata = std::fs::metadata(&path).expect("metadata");
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        let dir_metadata = std::fs::metadata(&dir).expect("dir metadata");
+        assert_eq!(dir_metadata.permissions().mode() & 0o777, 0o700);
+        assert_eq!(path.extension().map(|ext| ext.to_str()), Some(Some("png")));
+        remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn capture_errors_render_messages() {
+        assert!(CaptureError::NoDisplay.to_string().contains("display"));
+        assert!(
+            CaptureError::UnsupportedDepth(16)
+                .to_string()
+                .contains("16")
+        );
+        assert!(CaptureError::VisualNotFound.to_string().contains("visual"));
+    }
+}
