@@ -26,3 +26,4 @@ wayland-screencast = "PipeWire bulunmadığı için Wayland oturumlarında ekran
 
 [indicator]
 text = "Ekran görüntüsü alınıyor"
+stop = "Durdur"

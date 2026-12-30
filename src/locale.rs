@@ -19,6 +19,7 @@ pub const DIALOG_ALLOW: &str = "dialog.allow";
 pub const DIALOG_DENY: &str = "dialog.deny";
 pub const DIALOG_COUNTDOWN: &str = "dialog.countdown";
 pub const INDICATOR_TEXT: &str = "indicator.text";
+pub const INDICATOR_STOP: &str = "indicator.stop";
 pub const USAGE: &str = "usage.usage";
 pub const DESCRIPTION: &str = "usage.description";
 pub const BAD_OPTION: &str = "usage.bad-option";
@@ -224,6 +225,7 @@ mod tests {
                 DIALOG_DENY,
                 DIALOG_COUNTDOWN,
                 INDICATOR_TEXT,
+                INDICATOR_STOP,
                 USAGE,
                 DESCRIPTION,
                 BAD_OPTION,
@@ -306,6 +308,8 @@ mod tests {
             catalog.text(Language::Turkish, INDICATOR_TEXT),
             "Ekran görüntüsü alınıyor"
         );
+        assert_eq!(catalog.text(Language::English, INDICATOR_STOP), "Stop");
+        assert_eq!(catalog.text(Language::Turkish, INDICATOR_STOP), "Durdur");
     }
 
     #[test]

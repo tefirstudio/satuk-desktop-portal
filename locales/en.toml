@@ -26,3 +26,4 @@ wayland-screencast = "Screen sharing is blocked on Wayland sessions because Pipe
 
 [indicator]
 text = "Screen being captured"
+stop = "Stop"

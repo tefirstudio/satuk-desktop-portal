@@ -548,6 +548,20 @@ impl PortalCore {
         });
     }
 
+    pub fn stop_captures(&self) {
+        let changes = self.with_registry(|registry| registry.apply_stop());
+        for change in &changes {
+            self.log_terminal(change);
+        }
+        let indicator = self
+            .indicator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        indicator.set_stop_enabled(false);
+        indicator.hide();
+    }
+
     pub fn shutdown(&self) {
         let mut files = self
             .files
@@ -569,6 +583,12 @@ impl PortalCore {
     fn duplicate_path(&self, pending_id: u64) -> String {
         let serial = self.duplicate_counter.fetch_add(1, Ordering::Relaxed);
         routing::request_path(pending_id, Some(&format!("dup{serial}")))
+    }
+}
+
+impl indicator::StopSink for PortalCore {
+    fn stop_requested(&self) {
+        self.stop_captures();
     }
 }
 

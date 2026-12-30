@@ -127,7 +127,11 @@ fn main() -> ExitCode {
         Ok(session) => core.attach_x(session),
         Err(error) => eprintln!("{}: {error}", catalog.text(lang, locale::CAPTURE_FAILED)),
     }
-    core.attach_indicator(indicator::attach(options.display.clone(), lang));
+    core.attach_indicator(indicator::attach(
+        options.display.clone(),
+        lang,
+        core.clone(),
+    ));
 
     zbus::block_on(async {
         let connection = match backend::build_connection(core.clone(), options.test_control).await {
