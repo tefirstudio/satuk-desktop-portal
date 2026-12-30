@@ -615,7 +615,7 @@ impl DialogWindow {
             if let Some(result) = self.handle(event) {
                 break result;
             }
-            if session.has_decision() {
+            if session.cancel_requested() {
                 break GateResult::Cancelled;
             }
             if Instant::now() >= next_tick {
@@ -730,6 +730,7 @@ fn start_and_run(
 
 struct Session {
     inner: Mutex<SessionInner>,
+    cancelled: AtomicBool,
 }
 
 struct SessionInner {
@@ -744,6 +745,7 @@ impl Session {
                 decision: None,
                 waker: None,
             }),
+            cancelled: AtomicBool::new(false),
         }
     }
 
@@ -757,6 +759,14 @@ impl Session {
         }
     }
 
+    fn request_cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    fn cancel_requested(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
     fn poll_decision(&self, cx: &mut Context<'_>) -> Poll<GateResult> {
         let mut guard = lock(self.inner.lock());
         match guard.decision.take() {
@@ -766,10 +776,6 @@ impl Session {
                 Poll::Pending
             }
         }
-    }
-
-    fn has_decision(&self) -> bool {
-        lock(self.inner.lock()).decision.is_some()
     }
 }
 
@@ -815,6 +821,7 @@ impl ConsentGate for Gate {
     fn abort(&self, id: u64) {
         let session = lock(self.sessions.lock()).get(&id).cloned();
         if let Some(session) = session {
+            session.request_cancel();
             session.resolve(GateResult::Cancelled);
         }
     }
