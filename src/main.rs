@@ -11,6 +11,7 @@ use satukportal::dialog;
 use satukportal::indicator;
 use satukportal::locale::{self, Catalog};
 use satukportal::policy::{FilePolicyLog, FlagLock, LockSource, PolicySink, current_uid};
+use satukportal::sweep;
 
 const DEFAULT_DIALOG_TIMEOUT_SECS: u64 = 30;
 const MAX_DIALOG_TIMEOUT_SECS: u64 = 3600;
@@ -109,6 +110,7 @@ fn main() -> ExitCode {
     };
     let flag = Arc::new(FlagLock::new(false));
     let lock: Arc<dyn LockSource> = flag.clone();
+    sweep::startup_sweep(&dir, policy.as_ref());
     let gate: Arc<dyn ConsentGate> = Arc::new(dialog::Gate::new(
         options.display.clone(),
         options.dialog_timeout,
