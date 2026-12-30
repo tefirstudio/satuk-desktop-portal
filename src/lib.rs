@@ -1,0 +1,9 @@
+#![forbid(unsafe_code)]
+
+pub mod backend;
+pub mod capture;
+pub mod consent;
+pub mod locale;
+pub mod matrix;
+pub mod policy;
+pub mod routing;
