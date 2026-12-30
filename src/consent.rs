@@ -63,6 +63,7 @@ pub enum Event {
     Deliver,
     Deny,
     Fail,
+    Stop,
     Lock,
     Unlock,
     RequesterGone,
@@ -116,6 +117,10 @@ pub fn transition(state: State, event: Event) -> Result<State, TransitionError> 
             State::Granted | State::Capturing => Ok(State::Denied),
             _ => Err(TransitionError::InvalidTransition { from: state, event }),
         },
+        Event::Stop => match state {
+            State::Granted | State::Capturing => Ok(State::Revoked),
+            _ => Err(TransitionError::InvalidTransition { from: state, event }),
+        },
         Event::Lock => match state {
             State::Requested | State::Prompting => Ok(State::Denied),
             State::Granted | State::Capturing => Ok(State::Revoked),
@@ -134,6 +139,7 @@ pub struct Request {
     pub target: Target,
     pub state: State,
     pub started: Instant,
+    pub stopped: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -187,6 +193,7 @@ impl Registry {
                 target,
                 state: State::Requested,
                 started: Instant::now(),
+                stopped: false,
             },
         );
         Ok(id)
@@ -204,6 +211,7 @@ impl Registry {
             to: next,
         };
         request.state = next;
+        request.stopped = event == Event::Stop;
         Ok(change)
     }
 
@@ -233,6 +241,43 @@ impl Registry {
         let mut changes = Vec::new();
         for id in ids {
             if let Ok(change) = self.apply(id, Event::RequesterGone) {
+                changes.push(change);
+            }
+        }
+        changes
+    }
+
+    pub fn apply_stop(&mut self) -> Vec<StateChange> {
+        let ids: Vec<u64> = self
+            .requests
+            .values()
+            .filter(|request| matches!(request.state, State::Granted | State::Capturing))
+            .map(|request| request.id)
+            .collect();
+        let mut changes = Vec::new();
+        for id in ids {
+            if let Ok(change) = self.apply(id, Event::Stop) {
+                changes.push(change);
+            }
+        }
+        changes
+    }
+
+    pub fn apply_termination(&mut self) -> Vec<StateChange> {
+        let ids: Vec<u64> = self
+            .requests
+            .values()
+            .filter(|request| !request.state.is_terminal())
+            .map(|request| request.id)
+            .collect();
+        let mut changes = Vec::new();
+        for id in ids {
+            let event = match self.get(id).map(|request| request.state) {
+                Some(State::Granted) | Some(State::Capturing) => Event::Stop,
+                Some(_) => Event::RequesterGone,
+                None => continue,
+            };
+            if let Ok(change) = self.apply(id, event) {
                 changes.push(change);
             }
         }
@@ -497,5 +542,79 @@ mod tests {
         assert!(b > a);
         assert_eq!(registry.len(), 2);
         assert_eq!(registry.get(a).expect("a").target, Target::Window);
+    }
+
+    #[test]
+    fn stop_revokes_granted_and_capturing() {
+        for setup in [false, true] {
+            let (mut registry, id) = registry_with(":1.20");
+            registry.apply(id, Event::Grant).expect("grant");
+            if setup {
+                registry.apply(id, Event::StartCapture).expect("capture");
+            }
+            let changes = registry.apply_stop();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].to, State::Revoked);
+            assert_eq!(state_of(&registry, id), State::Revoked);
+            assert!(registry.get(id).expect("request").stopped);
+        }
+    }
+
+    #[test]
+    fn stop_is_invalid_outside_the_active_capture_states() {
+        let (mut registry, id) = registry_with(":1.21");
+        assert!(registry.apply(id, Event::Stop).is_err());
+        registry.apply(id, Event::Prompt).expect("prompt");
+        assert!(registry.apply(id, Event::Stop).is_err());
+        let (mut registry, id) = registry_with(":1.22");
+        registry.apply(id, Event::Deny).expect("deny");
+        assert!(registry.apply(id, Event::Stop).is_err());
+    }
+
+    #[test]
+    fn apply_stop_only_touches_granted_and_capturing() {
+        let mut registry = Registry::new();
+        let quiet = registry
+            .register(":1.23", Kind::Screenshot, Target::Output)
+            .expect("register");
+        registry.apply(quiet, Event::Prompt).expect("prompt");
+        let busy = registry
+            .register(":1.24", Kind::Screenshot, Target::Output)
+            .expect("register");
+        registry.apply(busy, Event::Grant).expect("grant");
+        let changes = registry.apply_stop();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].id, busy);
+        assert_eq!(state_of(&registry, quiet), State::Prompting);
+    }
+
+    #[test]
+    fn termination_cancels_prompting_and_revokes_capturing() {
+        let mut registry = Registry::new();
+        let pending = registry
+            .register(":1.25", Kind::Screenshot, Target::Output)
+            .expect("register");
+        registry.apply(pending, Event::Prompt).expect("prompt");
+        let active = registry
+            .register(":1.26", Kind::Screenshot, Target::Output)
+            .expect("register");
+        registry.apply(active, Event::Grant).expect("grant");
+        registry
+            .apply(active, Event::StartCapture)
+            .expect("capture");
+        let changes = registry.apply_termination();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(state_of(&registry, pending), State::Cancelled);
+        assert_eq!(state_of(&registry, active), State::Revoked);
+        assert!(registry.get(active).expect("request").stopped);
+        assert!(!registry.get(pending).expect("request").stopped);
+    }
+
+    #[test]
+    fn a_lock_keeps_the_stop_reason_clear() {
+        let (mut registry, id) = registry_with(":1.27");
+        registry.apply(id, Event::Grant).expect("grant");
+        registry.apply(id, Event::Lock).expect("lock");
+        assert!(!registry.get(id).expect("request").stopped);
     }
 }

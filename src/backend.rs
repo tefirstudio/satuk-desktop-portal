@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
 use futures_lite::StreamExt;
 use zbus::message::{Header, Type as MessageType};
@@ -249,6 +250,18 @@ pub enum FlowOutcome {
     Cancelled,
 }
 
+pub struct FileRecord {
+    pub path: PathBuf,
+    pub id: u64,
+    pub created: Instant,
+}
+
+#[derive(Default)]
+struct CaptureHold {
+    paused: bool,
+    wakers: Vec<Waker>,
+}
+
 pub struct CoreConfig {
     pub consent: ConsentMode,
     pub runtime_dir: PathBuf,
@@ -269,9 +282,11 @@ pub struct PortalCore {
     gate: Arc<dyn ConsentGate>,
     lock: Arc<dyn LockSource>,
     flag: Option<Arc<FlagLock>>,
-    files: Mutex<Vec<PathBuf>>,
+    files: Mutex<Vec<FileRecord>>,
     x: Mutex<Option<XSession>>,
     indicator: Mutex<Arc<dyn StatusIndicator>>,
+    hold: Mutex<CaptureHold>,
+    terminating: AtomicBool,
     clock: Clock,
     duplicate_counter: AtomicU64,
 }
@@ -291,6 +306,8 @@ impl PortalCore {
             files: Mutex::new(Vec::new()),
             x: Mutex::new(None),
             indicator: Mutex::new(Arc::new(indicator::NoopIndicator)),
+            hold: Mutex::new(CaptureHold::default()),
+            terminating: AtomicBool::new(false),
             clock: Clock::new(),
             duplicate_counter: AtomicU64::new(0),
         }
@@ -314,6 +331,57 @@ impl PortalCore {
 
     pub fn is_locked(&self) -> bool {
         self.lock.locked()
+    }
+
+    pub fn is_terminating(&self) -> bool {
+        self.terminating.load(Ordering::SeqCst)
+    }
+
+    pub fn set_capture_hold(&self, paused: bool) {
+        let mut guard = self
+            .hold
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.paused = paused;
+        if !paused {
+            Self::wake_paused(&mut guard);
+        }
+    }
+
+    fn release_capture_hold(&self) {
+        let mut guard = self
+            .hold
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.paused = false;
+        Self::wake_paused(&mut guard);
+    }
+
+    fn wake_paused(hold: &mut CaptureHold) {
+        for waker in hold.wakers.drain(..) {
+            waker.wake();
+        }
+    }
+
+    async fn wait_for_capture_turn(&self, id: u64) {
+        std::future::poll_fn(|cx| {
+            let mut guard = self
+                .hold
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !guard.paused {
+                return Poll::Ready(());
+            }
+            let capturing = self.with_registry(|registry| {
+                registry.get(id).map(|request| request.state) == Some(State::Capturing)
+            });
+            if !capturing {
+                return Poll::Ready(());
+            }
+            guard.wakers.push(cx.waker().clone());
+            Poll::Pending
+        })
+        .await;
     }
 
     pub fn lang(&self) -> Language {
@@ -348,6 +416,7 @@ impl PortalCore {
             }
             self.log_terminal(change);
         }
+        self.release_capture_hold();
     }
 
     pub fn owner_gone(&self, owner: &str) {
@@ -356,6 +425,7 @@ impl PortalCore {
             self.gate.abort(change.id);
             self.log_terminal(change);
         }
+        self.release_capture_hold();
     }
 
     pub fn has_owner(&self, owner: &str) -> bool {
@@ -372,6 +442,7 @@ impl PortalCore {
             Some(change) => {
                 self.gate.abort(id);
                 self.log_terminal(&change);
+                self.release_capture_hold();
                 true
             }
             None => false,
@@ -459,8 +530,10 @@ impl PortalCore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         if indicator::Model::visible_for(State::Capturing) {
+            indicator.set_stop_enabled(indicator::Model::stop_active_for(State::Capturing));
             indicator.show();
         }
+        self.wait_for_capture_turn(id).await;
         let captured = {
             let guard = self
                 .x
@@ -476,6 +549,9 @@ impl PortalCore {
             Ok(frame) => frame.png,
             Err(error) => return self.fail_capture(id, error),
         };
+        if self.request_state(id) != Some(State::Capturing) {
+            return self.outcome_for_state(id);
+        }
         let path = match capture::write_png_file(&self.runtime_dir, &png) {
             Ok(path) => path,
             Err(error) => return self.fail_capture(id, error),
@@ -483,14 +559,18 @@ impl PortalCore {
         self.files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(path.clone());
+            .push(FileRecord {
+                path: path.clone(),
+                id,
+                created: Instant::now(),
+            });
         let delivered = self.with_registry(|registry| registry.apply(id, Event::Deliver).ok());
         if delivered.is_none() {
             capture::remove_file(&path);
             self.files
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .retain(|recorded| recorded != &path);
+                .retain(|recorded| recorded.path != path);
             return self.outcome_for_state(id);
         }
         self.log(id, Outcome::Delivered);
@@ -510,9 +590,12 @@ impl PortalCore {
     }
 
     fn outcome_for_state(&self, id: u64) -> FlowOutcome {
-        let state = self
-            .with_registry(|registry| registry.get(id).map(|request| request.state))
-            .unwrap_or(State::Cancelled);
+        let found = self.with_registry(|registry| {
+            registry
+                .get(id)
+                .map(|request| (request.state, request.stopped))
+        });
+        let (state, stopped) = found.unwrap_or((State::Cancelled, false));
         match state {
             State::Denied => FlowOutcome::Refused {
                 outcome: Outcome::Denied,
@@ -520,7 +603,11 @@ impl PortalCore {
             },
             State::Revoked => FlowOutcome::Refused {
                 outcome: Outcome::Revoked,
-                reason_key: Some(locale::LOCKED),
+                reason_key: Some(if stopped {
+                    locale::STOPPED
+                } else {
+                    locale::LOCKED
+                }),
             },
             _ => FlowOutcome::Cancelled,
         }
@@ -548,13 +635,54 @@ impl PortalCore {
         });
     }
 
+    pub fn terminate(&self) {
+        self.terminating.store(true, Ordering::SeqCst);
+        let changes = self.with_registry(|registry| registry.apply_termination());
+        for change in &changes {
+            if change.from == State::Prompting {
+                self.gate.abort(change.id);
+            }
+            self.log_terminal(change);
+        }
+        self.release_capture_hold();
+        let indicator = self
+            .indicator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        indicator.set_stop_enabled(false);
+        indicator.hide();
+        let mut files = self
+            .files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for record in files.drain(..) {
+            capture::remove_file(&record.path);
+        }
+    }
+
+    pub fn stop_captures(&self) {
+        let changes = self.with_registry(|registry| registry.apply_stop());
+        for change in &changes {
+            self.log_terminal(change);
+        }
+        self.release_capture_hold();
+        let indicator = self
+            .indicator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        indicator.set_stop_enabled(false);
+        indicator.hide();
+    }
+
     pub fn shutdown(&self) {
         let mut files = self
             .files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for path in files.drain(..) {
-            capture::remove_file(&path);
+        for record in files.drain(..) {
+            capture::remove_file(&record.path);
         }
     }
 
@@ -569,6 +697,12 @@ impl PortalCore {
     fn duplicate_path(&self, pending_id: u64) -> String {
         let serial = self.duplicate_counter.fetch_add(1, Ordering::Relaxed);
         routing::request_path(pending_id, Some(&format!("dup{serial}")))
+    }
+}
+
+impl indicator::StopSink for PortalCore {
+    fn stop_requested(&self) {
+        self.stop_captures();
     }
 }
 
@@ -593,6 +727,11 @@ impl ScreenshotBackend {
         #[zbus(connection)] connection: &Connection,
     ) -> zbus::fdo::Result<(OwnedObjectPath, HashMap<String, OwnedVariant>)> {
         let _ = handle;
+        if self.core.is_terminating() {
+            return Err(zbus::fdo::Error::Failed(
+                "the portal is shutting down".to_owned(),
+            ));
+        }
         let owner = header
             .sender()
             .map(|name| name.as_str().to_owned())
@@ -737,27 +876,34 @@ impl TestControl {
         self.core.simulate_lock(false);
         Ok(())
     }
+
+    async fn hold_captures(&self) -> zbus::fdo::Result<()> {
+        self.core.set_capture_hold(true);
+        Ok(())
+    }
+
+    async fn resume_captures(&self) -> zbus::fdo::Result<()> {
+        self.core.set_capture_hold(false);
+        Ok(())
+    }
 }
 
 pub async fn build_connection(
     core: Arc<PortalCore>,
     test_control: bool,
 ) -> zbus::Result<Connection> {
-    let connection = zbus::connection::Builder::session()
+    let builder = zbus::connection::Builder::session()
         .name(routing::SERVICE_NAME)
         .serve_at(
             routing::SERVICE_PATH,
             ScreenshotBackend { core: core.clone() },
-        )
-        .build()
-        .await?;
-    if test_control {
-        connection
-            .object_server()
-            .at(routing::TEST_CONTROL_PATH, TestControl { core })
-            .await?;
-    }
-    Ok(connection)
+        );
+    let builder = if test_control {
+        builder.serve_at(routing::TEST_CONTROL_PATH, TestControl { core })
+    } else {
+        builder
+    };
+    builder.build().await
 }
 
 pub async fn watch_name_owner_changed(

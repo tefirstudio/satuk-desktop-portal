@@ -10,6 +10,7 @@ duplicate = "Bu uygulamanın zaten bekleyen bir ekran görüntüsü isteği var.
 dialog-unavailable = "Onay penceresi gösterilemediği için istek sessizce onaylanmak yerine engellendi."
 dialog-timeout = "Onay penceresi zaman aşımına uğradığı için istek reddedildi."
 capture-failed = "Ekran görüntüsü alınırken bir hata oluştu."
+stopped = "Ekran görüntüsü alma işlemi durduruldu."
 
 [dialog]
 title = "Ekran görüntüsü izni"
@@ -26,3 +27,4 @@ wayland-screencast = "PipeWire bulunmadığı için Wayland oturumlarında ekran
 
 [indicator]
 text = "Ekran görüntüsü alınıyor"
+stop = "Durdur"

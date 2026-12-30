@@ -48,6 +48,8 @@ pub trait ScreenshotPortal {
 pub trait TestControl {
     async fn simulate_lock(&self) -> zbus::fdo::Result<()>;
     async fn simulate_unlock(&self) -> zbus::fdo::Result<()>;
+    async fn hold_captures(&self) -> zbus::fdo::Result<()>;
+    async fn resume_captures(&self) -> zbus::fdo::Result<()>;
 }
 
 pub struct Bus {
@@ -107,7 +109,7 @@ impl Drop for Bus {
     }
 }
 
-static NEXT_DISPLAY: AtomicU32 = AtomicU32::new(200);
+static NEXT_DISPLAY: AtomicU32 = AtomicU32::new(500);
 
 pub struct Xvfb {
     child: Child,
@@ -209,6 +211,32 @@ impl PortalChild {
             }
         }
         false
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn terminate(&mut self) -> bool {
+        Command::new("kill")
+            .args(["-s", "TERM", &self.child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    pub fn exit_code(&mut self, limit: Duration) -> Option<i32> {
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status.code(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(_) => return None,
+            }
+        }
+        None
     }
 
     pub fn kill(&mut self) {

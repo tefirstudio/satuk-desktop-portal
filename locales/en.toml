@@ -10,6 +10,7 @@ duplicate = "This application already has a pending screenshot request."
 dialog-unavailable = "The consent dialog could not be shown, so the request was blocked instead of silently granted."
 dialog-timeout = "The consent dialog timed out, so the request was denied."
 capture-failed = "Capturing the screen failed."
+stopped = "The screen capture was stopped."
 
 [dialog]
 title = "Screen capture permission"
@@ -26,3 +27,4 @@ wayland-screencast = "Screen sharing is blocked on Wayland sessions because Pipe
 
 [indicator]
 text = "Screen being captured"
+stop = "Stop"
