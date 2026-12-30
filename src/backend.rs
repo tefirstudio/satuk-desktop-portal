@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
 use futures_lite::StreamExt;
 use zbus::message::{Header, Type as MessageType};
@@ -249,6 +250,12 @@ pub enum FlowOutcome {
     Cancelled,
 }
 
+pub struct FileRecord {
+    pub path: PathBuf,
+    pub id: u64,
+    pub created: Instant,
+}
+
 pub struct CoreConfig {
     pub consent: ConsentMode,
     pub runtime_dir: PathBuf,
@@ -269,7 +276,7 @@ pub struct PortalCore {
     gate: Arc<dyn ConsentGate>,
     lock: Arc<dyn LockSource>,
     flag: Option<Arc<FlagLock>>,
-    files: Mutex<Vec<PathBuf>>,
+    files: Mutex<Vec<FileRecord>>,
     x: Mutex<Option<XSession>>,
     indicator: Mutex<Arc<dyn StatusIndicator>>,
     clock: Clock,
@@ -483,14 +490,18 @@ impl PortalCore {
         self.files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(path.clone());
+            .push(FileRecord {
+                path: path.clone(),
+                id,
+                created: Instant::now(),
+            });
         let delivered = self.with_registry(|registry| registry.apply(id, Event::Deliver).ok());
         if delivered.is_none() {
             capture::remove_file(&path);
             self.files
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .retain(|recorded| recorded != &path);
+                .retain(|recorded| recorded.path != path);
             return self.outcome_for_state(id);
         }
         self.log(id, Outcome::Delivered);
@@ -567,8 +578,8 @@ impl PortalCore {
             .files
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for path in files.drain(..) {
-            capture::remove_file(&path);
+        for record in files.drain(..) {
+            capture::remove_file(&record.path);
         }
     }
 
