@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn aged_orphans_are_removed_and_traced() {
         let dir = scratch("aged");
-        let orphan = seed(&dir, "capture-old.png", Some(OLD));
+        let orphan = seed(&dir, "capture-ab12cd34.png", Some(OLD));
         let log = MemoryPolicyLog::default();
         let removed = sweep(&dir, ORPHAN_AGE, MAX_REMOVALS, &log);
         assert_eq!(removed, 1);
@@ -119,15 +119,15 @@ mod tests {
         assert!(lines[0].contains("\"kind\":\"sweep\""), "{}", lines[0]);
         assert!(lines[0].contains("\"id\":0"), "{}", lines[0]);
         assert!(lines[0].contains("\"cancelled\""), "{}", lines[0]);
-        assert!(!lines[0].contains("capture-old"), "{}", lines[0]);
+        assert!(!lines[0].contains("capture-ab12"), "{}", lines[0]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn fresh_and_foreign_files_survive() {
         let dir = scratch("fresh");
-        let fresh = seed(&dir, "capture-new.png", None);
-        let foreign = seed(&dir, "capture-old.png.tmp", Some(OLD));
+        let fresh = seed(&dir, "capture-9999fe01.png", None);
+        let foreign = seed(&dir, "capture-ab12cd34.png.tmp", Some(OLD));
         let other = seed(&dir, "other.png", Some(OLD));
         let log = MemoryPolicyLog::default();
         let removed = sweep(&dir, ORPHAN_AGE, MAX_REMOVALS, &log);
@@ -142,8 +142,8 @@ mod tests {
     #[test]
     fn the_sweep_is_bounded() {
         let dir = scratch("cap");
-        for index in 0..5 {
-            seed(&dir, &format!("capture-{index}.png"), Some(OLD));
+        for body in ["aa00", "aa01", "aa02", "aa03", "aa04"] {
+            seed(&dir, &format!("capture-{body}.png"), Some(OLD));
         }
         let log = MemoryPolicyLog::default();
         let removed = sweep(&dir, ORPHAN_AGE, 2, &log);
