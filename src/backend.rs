@@ -635,6 +635,32 @@ impl PortalCore {
         });
     }
 
+    pub fn terminate(&self) {
+        self.terminating.store(true, Ordering::SeqCst);
+        let changes = self.with_registry(|registry| registry.apply_termination());
+        for change in &changes {
+            if change.from == State::Prompting {
+                self.gate.abort(change.id);
+            }
+            self.log_terminal(change);
+        }
+        self.release_capture_hold();
+        let indicator = self
+            .indicator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        indicator.set_stop_enabled(false);
+        indicator.hide();
+        let mut files = self
+            .files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for record in files.drain(..) {
+            capture::remove_file(&record.path);
+        }
+    }
+
     pub fn stop_captures(&self) {
         let changes = self.with_registry(|registry| registry.apply_stop());
         for change in &changes {
@@ -701,6 +727,11 @@ impl ScreenshotBackend {
         #[zbus(connection)] connection: &Connection,
     ) -> zbus::fdo::Result<(OwnedObjectPath, HashMap<String, OwnedVariant>)> {
         let _ = handle;
+        if self.core.is_terminating() {
+            return Err(zbus::fdo::Error::Failed(
+                "the portal is shutting down".to_owned(),
+            ));
+        }
         let owner = header
             .sender()
             .map(|name| name.as_str().to_owned())

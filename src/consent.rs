@@ -599,7 +599,9 @@ mod tests {
             .register(":1.26", Kind::Screenshot, Target::Output)
             .expect("register");
         registry.apply(active, Event::Grant).expect("grant");
-        registry.apply(active, Event::StartCapture).expect("capture");
+        registry
+            .apply(active, Event::StartCapture)
+            .expect("capture");
         let changes = registry.apply_termination();
         assert_eq!(changes.len(), 2);
         assert_eq!(state_of(&registry, pending), State::Cancelled);

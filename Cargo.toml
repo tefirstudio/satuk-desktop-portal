@@ -20,6 +20,7 @@ zbus = { version = "=6.11.0", default-features = false, features = ["default-rt"
 x11rb = { version = "=0.14.0", default-features = false }
 png = { version = "=0.18.1" }
 toml_edit = { version = "=0.25.22" }
+signal-hook = { version = "=0.3.18" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157" }
 futures-lite = { version = "=2.7.0", default-features = false, features = ["std", "race"] }

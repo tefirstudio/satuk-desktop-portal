@@ -11,6 +11,7 @@ use satukportal::dialog;
 use satukportal::indicator;
 use satukportal::locale::{self, Catalog};
 use satukportal::policy::{FilePolicyLog, FlagLock, LockSource, PolicySink, current_uid};
+use satukportal::signals;
 use satukportal::sweep;
 
 const DEFAULT_DIALOG_TIMEOUT_SECS: u64 = 30;
@@ -89,6 +90,13 @@ fn main() -> ExitCode {
         println!("{}", catalog.text(lang, locale::USAGE));
         return ExitCode::SUCCESS;
     }
+    let watch = match signals::watch() {
+        Ok(watch) => watch,
+        Err(error) => {
+            eprintln!("satuk-portal: cannot install the SIGTERM handler: {error}");
+            return ExitCode::from(1);
+        }
+    };
     let base = match options
         .runtime_dir
         .clone()
@@ -134,6 +142,14 @@ fn main() -> ExitCode {
         lang,
         core.clone(),
     ));
+    let terminator_core = core.clone();
+    std::thread::spawn(move || {
+        let mut watch = watch;
+        if watch.forever().next().is_some() {
+            terminator_core.terminate();
+            std::process::exit(0);
+        }
+    });
 
     zbus::block_on(async {
         let connection = match backend::build_connection(core.clone(), options.test_control).await {
