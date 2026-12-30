@@ -4,13 +4,46 @@
 
 Desktop portal integration, permission flows and screen sharing for Satuk Desktop.
 
-**Stage** · Design and acceptance criteria. This repository has no runnable desktop component or published release yet.
+**Stage** · The `satuk-portal` binary serves `org.freedesktop.impl.portal.Screenshot` on X11 sessions with explicit consent, and it was verified end to end on a private D-Bus session against Xvfb: `--consent allow` delivers one `0600` PNG whose size equals the screen, `--consent deny` answers with response code 1 and no file, `--consent ask` blocks with a localized reason and no file, a lock event during prompting denies the request, and a vanishing requester cancels it without a file. Not working yet: Wayland capture, screen sharing, the consent dialog and ongoing indicators, sandboxed client handling, and the inventory of the distribution's installed backends.
 
-Deliver the desktop integration layer for sandboxed and native applications, with a minimal desktop-specific portal configuration and only the backend code actually needed.
+Run `bash scripts/check.sh` at the repository root. It enforces formatting, lint with warnings as errors on all targets, the full test suite (66 tests, including D-Bus and Xvfb integration tests) and a locked release build.
+
+## Consent model
+
+A screenshot request is owned by the requester's D-Bus unique name and moves through a pure state machine: requested, prompting, granted, capturing, delivered, denied, cancelled, revoked. Requester disconnects cancel the request. Engaging the session lock denies every prompting request and revokes every granted or capturing one, so the flow fails closed; unlocking restores nothing. An explicit deny is final. The owner of a delivered screenshot gets exactly one file. A second request from the same owner while one is pending is denied. `satuk-portal --consent allow|deny|ask` picks the policy, and the default is `ask`: the consent dialog does not exist yet, so `ask` refuses with the localized explanation and a blocked outcome instead of silently granting.
+
+The policy module writes JSON lines with redacted metadata only: a monotonic timestamp, the request id, the kind, the duration in milliseconds and the outcome. It never stores the owner name, window titles, application identifiers, pixels or paths.
+
+## Capability matrix
+
+Per session type and operation, each cell carries a localized explanation from `locales/en.toml` and `locales/tr.toml`:
+
+| Session | Screenshot | Screencast |
+| --- | --- | --- |
+| X11 | supported | unsupported (PipeWire is not available) |
+| Wayland | blocked until the compositor provides a capture protocol | blocked (PipeWire is not available) |
+
+`failed` is modeled as a runtime outcome for captures that error after a supported cell was selected.
+
+## Screenshot backend on X11
+
+`satuk-portal` owns `org.freedesktop.impl.portal.desktop.satuk` on the session bus, serves the Screenshot backend interface at `/org/freedesktop/impl/portal/desktop/satuk` and creates `org.freedesktop.impl.portal.Request` objects that emit `Response(response, results)` with `uri` in the results. Capture reads the root window with `GetImage` in ZPixmap format through the pure-Rust x11rb connection, honors the reported image byte order, bits per pixel and scanline padding for depth 24 and 32, converts rows to RGB, encodes PNG, writes the file under `$XDG_RUNTIME_DIR/satuk-portal/` with a fresh random name in mode `0600`, and removes delivered files on exit. Refusals that carry an explanation put a localized `reason` string into the results; this key is a documented extension. The lock source reads `LockedHint` from the login1 session object when logind is reachable and falls back to an in-process flag; a test-only D-Bus control interface (`com.satuk.portal.TestControl`) drives the flag when started with `--test-control`.
+
+## Routing data and staging
+
+`data/xdg-desktop-portal/portals/satuk.portal` declares `Name=Satuk`, `Interfaces=org.freedesktop.impl.portal.Screenshot;` and `UseIn=Satuk;` in the documented portal file format. `scripts/stage.sh DESTDIR [backends...]` copies the portal file into `DESTDIR/usr/share/xdg-desktop-portal/portals/` and generates `DESTDIR/usr/share/xdg-desktop-portal/satuk-portals.conf` with a `[preferred]` group whose `default` list is exactly the backends passed on the command line, plus an explicit `org.freedesktop.impl.portal.Screenshot=satuk;` route. The default list is a parameter because the inventory of the distribution's installed backends must be decided on the distribution image, not here. Staging only ever writes below `DESTDIR` and never installs into the live system. No file outside this repository changes Plasma's or any other desktop's portal configuration.
+
+## What is not implemented
+
+Screen sharing and PipeWire screencast, Wayland capture, the consent dialog with persistent indicators and a stop control, the inventory of the distribution's installed backends, sandboxed client handling and trustworthy app identifiers, X11 screencast, and cleanup on SIGTERM or SIGKILL (files are removed on the normal exit path, which the tests exercise by disconnecting the bus). `Close()` on a request object cancels it like a requester disconnect.
+
+## Dependency versions
+
+Verified against docs.rs for the exact pins recorded in `Cargo.lock`: zbus 6.11.0 (async API only, the blocking module was removed in major version 6), x11rb 0.14.0 with default features disabled (pure-Rust connection, core protocol only), png 0.18.1, toml_edit 0.25.22, serde 1.0.230, serde_json 1.0.157 and futures-lite 2.7.0. The crate forbids unsafe code in `Cargo.toml` lints and at the crate roots.
 
 ## Start here
 
-Read the [implementation scope and acceptance cases](ACCEPTANCE.md) and [desktop architecture](https://github.com/tefirstudio/satuk-desktop). Run `bash scripts/check.sh` at the repository root. It checks project structure today. It enforces formatting, lint, tests and release builds once a Rust manifest exists.
+Read the [implementation scope and acceptance cases](ACCEPTANCE.md) and [desktop architecture](https://github.com/tefirstudio/satuk-desktop).
 
 Changes belong in this repository. The [integrated source tree](https://github.com/tefirstudio/satuk-desktop/tree/main/components/portal) tracks the verified main revision.
 

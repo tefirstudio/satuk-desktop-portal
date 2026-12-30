@@ -1,0 +1,16 @@
+[usage]
+description = "Satuk desktop portal backend with explicit consent for screenshots on X11."
+usage = "Usage: satuk-portal [--consent allow|deny|ask] [--display DISPLAY] [--runtime-dir PATH] [--test-control] [--help]"
+bad-option = "Unknown option or value: {value}"
+
+[reason]
+locked = "The session is locked, so the screenshot request was refused."
+duplicate = "This application already has a pending screenshot request."
+dialog-unavailable = "The consent dialog is not implemented yet, so the request was blocked instead of silently granted."
+capture-failed = "Capturing the screen failed."
+
+[matrix]
+x11-screenshot = "Screenshots are supported on this X11 session."
+x11-screencast = "Screen sharing is not supported on X11 sessions because PipeWire is not available."
+wayland-screenshot = "Screenshots are blocked on Wayland sessions until the compositor provides a capture protocol."
+wayland-screencast = "Screen sharing is blocked on Wayland sessions because PipeWire is not available."

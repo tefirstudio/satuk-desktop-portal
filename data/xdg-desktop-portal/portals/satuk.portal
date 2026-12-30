@@ -1,0 +1,5 @@
+[portal]
+Name=Satuk
+DBusName=org.freedesktop.impl.portal.desktop.satuk
+Interfaces=org.freedesktop.impl.portal.Screenshot;
+UseIn=Satuk;
