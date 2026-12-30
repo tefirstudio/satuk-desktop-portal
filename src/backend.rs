@@ -892,21 +892,18 @@ pub async fn build_connection(
     core: Arc<PortalCore>,
     test_control: bool,
 ) -> zbus::Result<Connection> {
-    let connection = zbus::connection::Builder::session()
+    let builder = zbus::connection::Builder::session()
         .name(routing::SERVICE_NAME)
         .serve_at(
             routing::SERVICE_PATH,
             ScreenshotBackend { core: core.clone() },
-        )
-        .build()
-        .await?;
-    if test_control {
-        connection
-            .object_server()
-            .at(routing::TEST_CONTROL_PATH, TestControl { core })
-            .await?;
-    }
-    Ok(connection)
+        );
+    let builder = if test_control {
+        builder.serve_at(routing::TEST_CONTROL_PATH, TestControl { core })
+    } else {
+        builder
+    };
+    builder.build().await
 }
 
 pub async fn watch_name_owner_changed(
