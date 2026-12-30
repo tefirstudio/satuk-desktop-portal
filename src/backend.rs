@@ -98,10 +98,17 @@ struct GateSlots {
     slots: HashMap<u64, GateSlot>,
 }
 
+#[derive(Default)]
+struct GateEvents {
+    entered: Option<u64>,
+    entered_waker: Option<Waker>,
+    cancelled: u64,
+    cancelled_waker: Option<Waker>,
+}
+
 pub struct GatedDialog {
     slots: Arc<Mutex<GateSlots>>,
-    entered: Mutex<std::sync::mpsc::Receiver<u64>>,
-    entered_tx: std::sync::mpsc::Sender<u64>,
+    events: Arc<Mutex<GateEvents>>,
 }
 
 impl Default for GatedDialog {
@@ -112,32 +119,76 @@ impl Default for GatedDialog {
 
 impl GatedDialog {
     pub fn new() -> GatedDialog {
-        let (entered_tx, entered) = std::sync::mpsc::channel();
         GatedDialog {
             slots: Arc::new(Mutex::new(GateSlots::default())),
-            entered: Mutex::new(entered),
-            entered_tx,
+            events: Arc::new(Mutex::new(GateEvents::default())),
         }
     }
 
-    pub fn wait_entered(&self, timeout: std::time::Duration) -> Option<u64> {
-        let guard = self
-            .entered
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.recv_timeout(timeout).ok()
+    fn lock<'a, T>(
+        guard: Result<
+            std::sync::MutexGuard<'a, T>,
+            std::sync::PoisonError<std::sync::MutexGuard<'a, T>>,
+        >,
+    ) -> std::sync::MutexGuard<'a, T> {
+        guard.unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn wait_entered(&self) -> Pin<Box<dyn Future<Output = Option<u64>> + Send + '_>> {
+        let events = self.events.clone();
+        Box::pin(async move {
+            std::future::poll_fn(|cx| {
+                let mut guard = Self::lock(events.lock());
+                if let Some(id) = guard.entered.take() {
+                    Poll::Ready(Some(id))
+                } else {
+                    guard.entered_waker = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+            .await
+        })
+    }
+
+    pub fn wait_cancelled(&self) -> Pin<Box<dyn Future<Output = u64> + Send + '_>> {
+        let events = self.events.clone();
+        Box::pin(async move {
+            std::future::poll_fn(|cx| {
+                let mut guard = Self::lock(events.lock());
+                if guard.cancelled > 0 {
+                    Poll::Ready(guard.cancelled)
+                } else {
+                    guard.cancelled_waker = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+            .await
+        })
     }
 
     pub fn resolve(&self, id: u64, result: GateResult) {
-        let mut guard = self
-            .slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = Self::lock(self.slots.lock());
         if let Some(slot) = guard.slots.get_mut(&id) {
             slot.decision = Some(result);
             if let Some(waker) = slot.waker.take() {
                 waker.wake();
             }
+        }
+    }
+
+    fn notify_entered(&self, id: u64) {
+        let mut guard = Self::lock(self.events.lock());
+        guard.entered = Some(id);
+        if let Some(waker) = guard.entered_waker.take() {
+            waker.wake();
+        }
+    }
+
+    fn notify_cancelled(&self) {
+        let mut guard = Self::lock(self.events.lock());
+        guard.cancelled += 1;
+        if let Some(waker) = guard.cancelled_waker.take() {
+            waker.wake();
         }
     }
 }
@@ -176,12 +227,13 @@ impl ConsentGate for GatedDialog {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             guard.slots.entry(view.id).or_default();
         }
-        let _ = self.entered_tx.send(view.id);
+        self.notify_entered(view.id);
         Box::pin(GateFuture { slots, id: view.id })
     }
 
     fn abort(&self, id: u64) {
         self.resolve(id, GateResult::Cancelled);
+        self.notify_cancelled();
     }
 }
 
@@ -319,6 +371,10 @@ impl PortalCore {
         self.with_registry(|registry| registry.register(owner, Kind::Screenshot, Target::Output))
     }
 
+    pub fn request_state(&self, id: u64) -> Option<State> {
+        self.with_registry(|registry| registry.get(id).map(|request| request.state))
+    }
+
     pub fn log_duplicate(&self, pending_id: u64) {
         self.log(pending_id, Outcome::Denied);
     }
@@ -344,7 +400,13 @@ impl PortalCore {
 
     pub async fn resolve_screenshot(&self, id: u64, view: RequestView) -> FlowOutcome {
         match self.consent {
-            ConsentMode::Allow => self.deliver(id).await,
+            ConsentMode::Allow => {
+                if self.grant(id) {
+                    self.deliver(id).await
+                } else {
+                    self.outcome_for_state(id)
+                }
+            }
             ConsentMode::Deny => self.refuse_now(id, Outcome::Denied, None),
             ConsentMode::Ask => {
                 let prompted =
@@ -353,7 +415,13 @@ impl PortalCore {
                     return self.outcome_for_state(id);
                 }
                 match self.gate.decide(view).await {
-                    GateResult::Grant => self.deliver(id).await,
+                    GateResult::Grant => {
+                        if self.grant(id) {
+                            self.deliver(id).await
+                        } else {
+                            self.outcome_for_state(id)
+                        }
+                    }
                     GateResult::Refuse {
                         outcome,
                         reason_key,
@@ -362,6 +430,11 @@ impl PortalCore {
                 }
             }
         }
+    }
+
+    fn grant(&self, id: u64) -> bool {
+        self.with_registry(|registry| registry.apply(id, Event::Grant).ok())
+            .is_some()
     }
 
     async fn deliver(&self, id: u64) -> FlowOutcome {

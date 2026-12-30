@@ -257,10 +257,14 @@ pub fn capture_root(conn: &RustConnection, screen_number: usize) -> Result<Captu
     let masks = masks.ok_or(CaptureError::VisualNotFound)?;
     let width = u32::from(screen.width_in_pixels);
     let height = u32::from(screen.height_in_pixels);
+    let bits_per_pixel = usize::from(format.bits_per_pixel);
+    if bits_per_pixel % 8 != 0 {
+        return Err(CaptureError::UnsupportedBitsPerPixel(bits_per_pixel));
+    }
     let spec = FrameSpec {
         width,
         height,
-        bytes_per_pixel: usize::from(format.bits_per_pixel),
+        bytes_per_pixel: bits_per_pixel / 8,
         byte_order,
         scanline_pad_bits: usize::from(format.scanline_pad),
         masks,
